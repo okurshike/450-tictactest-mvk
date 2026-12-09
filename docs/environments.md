@@ -62,10 +62,10 @@ prod-nah geprüft, (3) es gibt einen Ort für die Abnahme. Komplizierter wird: v
 | Jederzeit abbaubar? | ja | ja, nach Abnahme (U) | nein, nur geplant (K) |
 | Woran erkennbar? | `localhost` | Banner „STAGING“, `staging` im Namen (U, 324-2) | kein Banner, `prod` im Namen (U, 324-2) |
 | *Konfiguration* | `config.js` im Repo | `config.js` aus OpenTofu, Environment `staging` (U) | `config.js` aus OpenTofu, Environment `prod` (U) |
-| *Zugangsdaten Pipeline* | keine | eigene Secrets `staging` (U) | eigene Secrets `prod`, nur nach Freigabe nutzbar (U) |
+| *Zugangsdaten Pipeline* | keine | Variables im Environment `staging`, AWS-Secrets gemeinsam (U) | Variables im Environment `prod`, nur nach Freigabe nutzbar (324-3) |
 
 **Gleich auf staging und prod:** Artefakt (gleiche Prüfsumme), Amazon Linux 2023, Corretto 25, ttyd 1.7.7, nginx,
-systemd-Unit (`-Xmx32m`, `--max-clients 10`), Netzwerk (Elastic IP, Port 80, Port 22 für eine IP). Alles aus derselben
+systemd-Unit (`-Xmx32m`, `--max-clients 10`), Netzwerk (Elastic IP, Port 80; Port 22 nur auf staging für eine IP). Alles aus derselben
 Tofu-Vorlage.
 
 **Darf sich unterscheiden:** URLs, Bucket, Instanz-ID, IP (Infrastruktur/Konfiguration), Umgebungsname und Banner
@@ -185,3 +185,91 @@ flowchart LR
 
 Promotion einer älteren Version, die schon auf prod lief und angenommen war – nie ein abgelehnter Release. Backend und
 Frontend immer beide.
+
+## 5. Zwei Umgebungen mit OpenTofu (324-2)
+
+### 5.1 Ansatz
+
+| | Modul + Verzeichnis pro Umgebung | Ein Root-Modul + `.tfvars` | Workspaces |
+| --- | --- | --- | --- |
+| State | pro Verzeichnis (`infra/envs/<env>/terraform.tfstate`) | ein State, ausser man gibt pro Aufruf `-state=…` mit | pro Workspace (`terraform.tfstate.d/<env>`) |
+| `tofu destroy` in der falschen Umgebung | löscht nur, was im aktuellen Verzeichnis steht. Der Pfad (`envs/prod`) steht im Prompt, die Ressourcen heissen `tictactest-prod-…` | falsche `.tfvars` mit demselben State: `plan` will die andere Umgebung umbauen, `destroy` löscht, was im State steht, egal welche Datei | löscht die Umgebung des gerade gewählten Workspace, der ist nirgends sichtbar (`tofu workspace show`) |
+| Bestehende Umgebung übernehmen | State nach `envs/staging` kopieren, `moved`-Blöcke für die neuen Adressen im Modul | kein Aufwand, State bleibt | `tofu workspace new -state=terraform.tfstate staging` |
+| Unterschiede pro Umgebung | Argumente im Root-Modul, sichtbar im Code | Werte in der `.tfvars` | `terraform.workspace` im Code |
+
+**Entscheid: Modul + Verzeichnis pro Umgebung.** Die Trennung ist eine Ordnergrenze: Was man ausführt, sieht man am
+Pfad, und jeder State liegt in seinem eigenen Verzeichnis. Die Ressourcen stehen nur einmal in
+`infra/modules/tictactest`, die Root-Module `infra/envs/staging` und `infra/envs/prod` sind je ein Modulaufruf.
+Der Aufwand für die Übernahme (11 `moved`-Blöcke) ist einmalig.
+
+**`prevent_destroy` nur für prod?** Geht mit keinem der drei Ansätze: `lifecycle` akzeptiert nur feste Werte, keine
+Variablen. Im Modul gälte es für beide Umgebungen. Stattdessen setzt prod `protect = true`: EC2-Löschschutz
+(`disable_api_termination`). Ein `tofu destroy` auf prod schlägt dann bei der Instanz fehl.
+
+### 5.2 Bestehende Umgebung wird staging
+
+1. State gesichert: `infra/terraform.tfstate.pre-324-2` (nicht im Repository).
+2. `main.tf`, `frontend.tf`, `variables.tf`, `outputs.tf`, `templates/` mit `git mv` nach `infra/modules/tictactest`.
+   Der Provider (Region, Tags) steht jetzt im Root-Modul der Umgebung.
+3. State nach `infra/envs/staging/terraform.tfstate` kopiert. In `infra/envs/staging/main.tf` zeigen `moved`-Blöcke
+   von den alten Adressen (`aws_instance.tictactest`) auf die neuen (`module.tictactest.aws_instance.tictactest`).
+   `tofu state mv` hätte dasselbe getan, aber ohne Spur im Code.
+4. `tofu init`, `tofu plan`.
+
+**Namen und Tags:** Die Namen von Key Pair und Security Group kann AWS nicht ändern, ein neuer Name ersetzt sie, und
+mit dem neuen Key Pair auch die Instanz. Darum behält staging seine alten Namen (`resource_name = "tictactest"`),
+prod heisst `tictactest-prod`. Tags (`Name = tictactest-staging`, `Environment`, `Project`) ändert AWS ohne Neuerstellung,
+die nehmen wir in Kauf. Der Bucket-Name bleibt, damit bleibt auch die Frontend-URL gleich.
+
+**Ergebnis von `tofu plan`:** Alle 11 Ressourcen wurden über die `moved`-Blöcke erkannt, keine wird wegen ihrer
+neuen Adresse im Modul gelöscht. Der erste Plan zeigte trotzdem *2 to add, 4 to change, 2 to destroy*:
+
+| Ressource | Aktion | Warum |
+| --- | --- | --- |
+| `aws_instance` + `aws_eip_association` | ersetzen | **nicht wegen des Umbaus:** `data.aws_ami` (`most_recent`) liefert inzwischen ein neueres Amazon-Linux-Image, `ami` erzwingt eine neue Instanz |
+| `aws_eip`, `aws_key_pair`, `aws_security_group`, `aws_s3_object.config` | in-place | neue Tags (`Environment`, `Project`, `Name = tictactest-staging`), `config.js` mit `environment`, SSH-Regel für die aktuelle IP |
+| Bucket, Website, Policy, Public Access Block, `random_id` | nur verschoben | keine Änderung |
+
+Eine neue Instanz wollen wir hier nicht (staging soll nicht neu aufgebaut werden, und eine neue Instanz hätte keine
+deployte Version). Darum `lifecycle { ignore_changes = [ami] }`: Ein neues Image kommt nur noch gezielt mit
+`tofu apply -replace=…`.
+
+Zweiter Plan: **`0 to add, 5 to change, 0 to destroy`**. Geändert werden nur Tags (Instanz, Elastic IP, Key Pair,
+Security Group), `config.js` und die SSH-Regel (neue eigene IP). Instanz-ID, Elastic IP und Bucket bleiben, damit
+auch die URLs. Die Outputs `public_ip` und `ssh_command` entfallen, die Pipeline braucht sie nicht.
+
+### 5.3 prod aufbauen und Isolation
+
+```sh
+cd infra/envs/prod
+tofu init && tofu apply
+cd ../../.. && sh scripts/github-aws-config.sh staging prod
+```
+
+Danach den aktuellen Release von Hand auf prod deployen (**Actions → Deploy**, Environment `prod`, oder die Befehle in
+[deployment.md](deployment.md#deployment-von-hand) im Verzeichnis `infra/envs/prod`).
+
+**Isolation:** `tofu destroy` und `tofu apply` in `infra/envs/staging`, während prod erreichbar bleibt.
+
+| Schritt | Nachweis |
+| --- | --- |
+| `tofu destroy` in staging: nur die 11 Ressourcen von staging, prod kommt im Plan nicht vor | ![destroy-Plan staging](img/staging-destroy-plan.png) |
+| staging gelöscht, Bucket samt Inhalt entfernt | ![destroy staging](img/staging-destroy.png) |
+| `tofu apply` in staging: 11 neue Ressourcen, neue IP, neuer Bucket, neue Instanz-ID | ![apply staging](img/staging-apply.png) |
+| prod meldet währenddessen alle 5 s `1.7.0` | ![prod bleibt erreichbar](img/isolation-prod.png) |
+
+Der Grund ist der getrennte State: `infra/envs/staging` kennt die Ressourcen von prod gar nicht. Nach dem Neuaufbau
+hat staging neue URLs. Darum `sh scripts/github-aws-config.sh staging` und die aktuelle Version neu deployen.
+
+**Im Schulnetz:** Die Firewall (FortiGuard) blockiert neue, noch nicht eingestufte IPs wie die von prod. `curl` liefert
+dann eine Blockseite statt der Version. Abhilfe: ein anderes Netz (Hotspot) oder die Prüfung per SSM auf der Instanz.
+
+### 5.4 Unterschiede staging/prod (optional)
+
+| Anforderung | Umsetzung |
+| --- | --- |
+| Kein SSH auf prod | `ssh_cidr` fehlt im prod-Root-Modul, die Security Group hat dann keine Regel für Port 22 |
+| Banner „STAGING“ | `config.js` von OpenTofu enthält `environment`, `app.js` zeigt den Namen ausser auf prod. Gleiches Artefakt |
+| prod nicht versehentlich löschbar | `protect = true` → EC2-Löschschutz |
+| Frontend-Dateien wiederherstellbar | `protect = true` → Versionierung des prod-Buckets |
+| Instanzgrösse pro Umgebung | Variable `instance_type` im Modul, im Root-Modul überschreibbar |

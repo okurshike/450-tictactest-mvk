@@ -1,3 +1,24 @@
+variable "environment" {
+  type = string
+  validation {
+    condition     = contains(["staging", "prod"], var.environment)
+    error_message = "environment muss staging oder prod sein."
+  }
+}
+
+# Nur für staging: übernimmt die alten Namen ohne Umgebung, sonst würden Key Pair,
+# Security Group und Instanz neu erstellt. Ohne Wert: tictactest-<environment>.
+variable "resource_name" {
+  type    = string
+  default = null
+}
+
+# Löschschutz der Instanz und Versionierung des Frontend-Buckets
+variable "protect" {
+  type    = bool
+  default = false
+}
+
 variable "region" {
   type    = string
   default = "us-east-1"
@@ -13,9 +34,10 @@ variable "public_key_path" {
   default = "~/.ssh/tictactest.pub"
 }
 
-# Bewusst ohne Default, damit Port 22 nicht aus Versehen für die ganze Welt offen ist
+# null = Port 22 geschlossen. Nie 0.0.0.0/0.
 variable "ssh_cidr" {
   type        = string
+  default     = null
   description = "IP-Bereich mit SSH-Zugriff, z. B. 203.0.113.7/32"
 }
 

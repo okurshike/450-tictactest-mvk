@@ -8,7 +8,7 @@ resource "random_id" "frontend_bucket" {
 }
 
 resource "terraform_data" "frontend_bucket" {
-  input            = "tictactest-frontend-${random_id.frontend_bucket.hex}"
+  input            = "${local.name}-frontend-${random_id.frontend_bucket.hex}"
   triggers_replace = [random_id.frontend_bucket.hex] # neuer Name = neuer Bucket, sonst laufen die Provisioner nicht
 
   provisioner "local-exec" {
@@ -24,6 +24,15 @@ resource "aws_s3_bucket_website_configuration" "frontend" {
   bucket = terraform_data.frontend_bucket.output
   index_document {
     suffix = "index.html"
+  }
+}
+
+# Mit Versionierung lassen sich überschriebene oder gelöschte Dateien wiederherstellen (prod)
+resource "aws_s3_bucket_versioning" "frontend" {
+  count  = var.protect ? 1 : 0
+  bucket = terraform_data.frontend_bucket.output
+  versioning_configuration {
+    status = "Enabled"
   }
 }
 
@@ -59,5 +68,6 @@ resource "aws_s3_object" "config" {
   content = templatefile("${path.module}/templates/config.js.tftpl", {
     console_url = "http://${aws_eip.tictactest.public_ip}/"
     version_url = "http://${aws_eip.tictactest.public_ip}/version"
+    environment = var.environment
   })
 }

@@ -9,11 +9,13 @@ terraform {
       version = "~> 3.0"
     }
   }
-  # shortcut: State liegt lokal und ist nicht geteilt, bei Arbeit im Team auf ein S3-Backend wechseln
 }
 
-provider "aws" {
-  region = var.region
+# Der Provider (Region, Tags Environment/Project) kommt aus dem Root-Modul der Umgebung (infra/envs/*).
+
+locals {
+  # Namen, die AWS nur mit Neuerstellung ändern kann (Key Pair, Security Group, Bucket)
+  name = coalesce(var.resource_name, "tictactest-${var.environment}")
 }
 
 data "aws_ami" "amazon_linux" {
@@ -33,12 +35,12 @@ data "aws_iam_instance_profile" "lab" {
 }
 
 resource "aws_key_pair" "tictactest" {
-  key_name   = "tictactest"
+  key_name   = local.name
   public_key = file(pathexpand(var.public_key_path))
 }
 
 resource "aws_security_group" "tictactest" {
-  name        = "tictactest"
+  name        = local.name
   description = "TicTacTest web console"
 
   # nginx: Webkonsole und Versionsabfrage, muss für alle Spielenden offen sein
@@ -50,13 +52,17 @@ resource "aws_security_group" "tictactest" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  # Nur zur Fehlersuche, nur von der eigenen IP. ttyd (7681) ist nicht offen, nur über nginx erreichbar.
-  ingress {
-    description = "SSH"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.ssh_cidr]
+  # Nur zur Fehlersuche, nur von der eigenen IP, und nur wenn ssh_cidr gesetzt ist (prod: nie).
+  # ttyd (7681) ist nicht offen, nur über nginx erreichbar.
+  dynamic "ingress" {
+    for_each = var.ssh_cidr == null ? [] : [var.ssh_cidr]
+    content {
+      description = "SSH"
+      from_port   = 22
+      to_port     = 22
+      protocol    = "tcp"
+      cidr_blocks = [ingress.value]
+    }
   }
 
   # Pakete, ttyd, JARs von GitHub und SSM brauchen ausgehende Verbindungen
@@ -86,8 +92,17 @@ resource "aws_instance" "tictactest" {
   # user_data läuft nur beim ersten Start. Ohne Neuerstellung würde eine Änderung nie wirken.
   user_data_replace_on_change = true
 
+  # EC2-Löschschutz: tofu destroy und Terminate in der Konsole schlagen fehl, bis er abgeschaltet ist
+  disable_api_termination = var.protect
+
+  # most_recent liefert nach jedem neuen Amazon-Linux-Image eine andere AMI, das würde die Instanz
+  # bei jedem plan ersetzen. Neues Image nur gezielt: tofu apply -replace=module.tictactest.aws_instance.tictactest
+  lifecycle {
+    ignore_changes = [ami]
+  }
+
   tags = {
-    Name = "tictactest"
+    Name = "tictactest-${var.environment}"
   }
 }
 
@@ -95,7 +110,7 @@ resource "aws_instance" "tictactest" {
 resource "aws_eip" "tictactest" {
   domain = "vpc"
   tags = {
-    Name = "tictactest"
+    Name = "tictactest-${var.environment}"
   }
 }
 

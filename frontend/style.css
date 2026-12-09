@@ -60,3 +60,12 @@ iframe {
 footer {
   font-size: 0.9em;
 }
+
+.env-notice {
+  margin: 0 0 16px;
+  padding: 4px 8px;
+  background: #f5c518;
+  color: #000;
+  font-weight: bold;
+  text-align: center;
+}

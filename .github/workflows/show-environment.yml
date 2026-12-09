@@ -1,0 +1,23 @@
+# Shows that a job gets different values depending on its GitHub Environment.
+# Prints variables only, never secrets.
+name: Show environment
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, prod]
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - run: |
+          echo "Environment:     ${{ inputs.environment }}"
+          echo "INSTANCE_ID:     ${{ vars.INSTANCE_ID }}"
+          echo "FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}"
+          echo "FRONTEND_URL:    ${{ vars.FRONTEND_URL }}"
+          echo "VERSION_URL:     ${{ vars.VERSION_URL }}"
+          echo "AWS_REGION:      ${{ vars.AWS_REGION }} (repository variable, same for both)"

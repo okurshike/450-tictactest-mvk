@@ -175,6 +175,7 @@ jobs:
       version: ${{ needs.build.outputs.version }}
       backend: ${{ needs.changes.outputs.backend == 'true' }}
       frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      environment: staging   # prod only by hand (promotion: Auftrag 324-3)
     secrets: inherit
 
   # Bump PR: the new image is only used after this PR is reviewed and merged
