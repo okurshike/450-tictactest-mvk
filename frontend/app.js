@@ -1,4 +1,12 @@
-const { consoleUrl, versionUrl } = window.TICTACTEST_CONFIG;
+const { consoleUrl, versionUrl, environment } = window.TICTACTEST_CONFIG;
+
+// The notice comes from config.js (written per environment by OpenTofu), not from the artifact
+if (environment && environment !== "prod") {
+  const notice = document.createElement("p");
+  notice.className = "env-notice";
+  notice.textContent = environment.toUpperCase();
+  document.body.prepend(notice);
+}
 
 document.getElementById("console").src = consoleUrl;
 

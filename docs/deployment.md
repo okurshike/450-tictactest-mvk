@@ -65,11 +65,11 @@ Voraussetzung: Learner Lab gestartet, unter **AWS Details → AWS CLI** die Zuga
 `~/.aws/credentials` kopiert (laufen mit der Session ab).
 
 ```sh
-cd infra
+cd infra/envs/staging   # bzw. infra/envs/prod
 tofu init
 tofu validate
 ip=$(curl -s https://checkip.amazonaws.com)
-tofu plan  -var "ssh_cidr=$ip/32"
+tofu plan  -var "ssh_cidr=$ip/32"   # prod: ohne -var, dort ist SSH zu
 tofu apply -var "ssh_cidr=$ip/32"
 tofu output
 ```
@@ -82,7 +82,7 @@ Die Einrichtung (`user_data`) dauert nach dem `apply` noch 1–2 Minuten. Kontro
 ## Deployment von Hand
 
 ```sh
-cd infra
+cd infra/envs/staging   # bzw. infra/envs/prod
 INSTANCE=$(tofu output -raw instance_id)
 BUCKET=$(tofu output -raw frontend_bucket)
 VERSION_URL=$(tofu output -raw version_url)
@@ -154,15 +154,31 @@ mit `scripts/changed-parts.sh`, welche Teile sich seit dem vorherigen Release ge
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Learner Lab, AWS Details | eine Session (ca. 4 h) | GitHub **Secrets** |
 | `github.token` | von GitHub pro Lauf erzeugt | ein Workflow-Lauf | automatisch, nichts abzulegen |
 | `BUMP_PR_TOKEN` | Personal Access Token (Dev-Container-Bump) | bis zum Ablaufdatum des Tokens | GitHub **Secrets** |
-| `AWS_REGION`, `INSTANCE_ID`, `FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` | `tofu output` | bis zum nächsten `tofu apply` | GitHub **Variables** |
+| `AWS_REGION` | Learner Lab (ein Konto für beide Umgebungen) | fest | Repository-**Variable** |
+| `INSTANCE_ID`, `FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` | `tofu output` der jeweiligen Umgebung | bis zum nächsten `tofu apply` dieser Umgebung | **Environment Variables** in `staging` und `prod`, gleiche Namen |
+| `terraform.tfstate`, privater SSH-Schlüssel, `ssh_cidr` | lokal | – | **nicht in GitHub** (State und Schlüssel nur lokal, `ssh_cidr` braucht nur `tofu`) |
 
 **Secrets oder Variables:** Secrets sind verschlüsselt, lassen sich nach dem Setzen nicht mehr lesen und
 erscheinen in Logs als `***`. Variables sind Klartext und für alle mit Lesezugriff sichtbar. Region, Instanz-ID,
 Bucket und URLs sind ohnehin öffentlich (die URLs stehen im Frontend), darum sind sie Variables.
 
 **Neue Credentials nach jedem Lab-Start:** Credentials nach `~/.aws/credentials` kopieren, dann im Repo-Root
-`sh scripts/github-aws-config.sh`. Das Skript setzt die drei Secrets (Wert über stdin, nie in der Ausgabe)
-und die Variables aus `tofu output`.
+`sh scripts/github-aws-config.sh`. Das Skript setzt die drei Secrets (Wert über stdin, nie in der Ausgabe).
+Nach einem `tofu apply` zusätzlich die Umgebung angeben: `sh scripts/github-aws-config.sh staging prod` legt die
+Environments an und setzt ihre Variables aus `tofu output` von `infra/envs/<env>`.
+
+![Skript setzt Secrets und die Variables von staging und prod: gleiche Namen, andere Werte](img/github-environments.png)
+
+**Environment Secrets: keine.** Deployt wird über SSM, es gibt keinen SSH-Schlüssel in GitHub. Das einzige Geheimnis
+sind die AWS-Zugangsdaten, und die gelten für beide Umgebungen (ein Learner-Lab-Konto), darum Repository-Secrets.
+Mit einem AWS-Konto pro Umgebung wären sie Environment Secrets. Die alten Repository-Variables `INSTANCE_ID`,
+`FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` sind gelöscht: Fehlt ein Wert im Environment, soll der Job
+scheitern statt still den Wert von staging zu nehmen.
+
+**Nach `tofu destroy` + `tofu apply` einer Umgebung** ändern sich ihre `INSTANCE_ID`, `FRONTEND_BUCKET`,
+`FRONTEND_URL` und `VERSION_URL` (neue Elastic IP). Nichts davon wird von Hand abgetippt:
+`sh scripts/github-aws-config.sh <env>` setzt alle vier aus `tofu output`, ins richtige Environment. Vergisst man das
+Skript, scheitert der nächste Deploy an der Versionsprüfung. Kontrolle: **Actions → Show environment**.
 
 **Release mit abgelaufenen Credentials:** Der erste Schritt jedes Deploy-Jobs (`aws sts get-caller-identity`)
 schlägt fehl, der Workflow wird rot mit der Meldung „AWS credentials missing or expired“. Der Release selbst
