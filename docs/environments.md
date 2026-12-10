@@ -1,7 +1,7 @@
 # Umgebungskonzept TicTacTest
 
 Auftrag 324-1. Hier steht, **welche** Umgebungen es gibt und **wie** ein Release durch sie läuft. **Was** geprüft
-wird, bevor ein Release weiter darf, steht im [Testkonzept](Testkonzept.pdf).
+wird, bevor ein Release weiter darf, steht im [Testkonzept](testkonzept.md#9-quality-gates).
 
 | Heute | Künftig |
 | --- | --- |
@@ -161,7 +161,7 @@ flowchart LR
   E4 -->|abgelehnt| X[als abgelehnt markiert]
 ```
 
-Artefakt: Release-Assets, einmal gebaut. Bedingungen an E1–E4 (Tests, Abnahme): [Testkonzept](Testkonzept.pdf).
+Artefakt: Release-Assets, einmal gebaut. Bedingungen an E1–E4 (Tests, Abnahme): [Testkonzept, Kapitel 9](testkonzept.md#9-quality-gates).
 
 ### 4.2 Branching und Tagging
 
