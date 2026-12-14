@@ -40,12 +40,16 @@ Die Version steht an **einer** Stelle: `version` in `build.gradle`. Der Workflow
 4. Der Workflow öffnet den PR `chore(devcontainer): use image v1.1.0`. CI läuft darin schon **im neuen
    Image**. Ist sie grün, mergen. Erst ab diesem Merge nutzen Dev Container und CI die neue Version.
 
+5. Der Release ist ein **Pre-release** und läuft automatisch auf staging. Nach bestandener Abnahme
+   (`docs/abnahme/vX.Y.Z.md`) annehmen: `gh release edit vX.Y.Z --prerelease=false`. Erst dann ist eine Promotion
+   nach prod möglich ([Ablauf](docs/deployment.md#promotion-nach-prod-und-hotfix-auftrag-324-3)).
+
 ## Was der Workflow prüft (`docker-publish.yml`)
 
 | Prüfung | Bei Fehler |
 | --- | --- |
 | Tag = `v` + `version` aus `build.gradle` | Abbruch, nichts veröffentlicht |
-| Getaggter Commit liegt auf `main` | Abbruch |
+| Getaggter Commit liegt auf `main` oder auf `hotfix/X.Y.Z` ([Hotfix-Anleitung](docs/deployment.md#hotfix-anleitung-notfall)) | Abbruch |
 | `CHANGELOG.md` hat einen Abschnitt für die Version | Abbruch |
 | `./gradlew build` im Dev-Container-Image: Unit- und E2E-Tests grün, Branch Coverage ≥ 90 % | Abbruch |
 | Smoke-Test: das JAR spielt ein ganzes Spiel bis „winner is: CROSS“ | Abbruch |
