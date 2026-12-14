@@ -5,6 +5,11 @@ Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-13
+
+### Changed
+- Frontend: Hinweis „STAGING“ auf staging, Regeltext überarbeitet.
+
 ## [1.7.0] - 2026-11-24
 
 ### Changed
