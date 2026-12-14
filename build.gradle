@@ -21,13 +21,28 @@ dependencies {
 }
 
 // End-to-end tests (src/e2eTest): start the real jar as its own process and play whole games over stdin/stdout
+// Environment checks (src/environmentTest): read-only checks of a deployed environment from outside (Auftrag 450-2)
 sourceSets {
 	e2eTest
+	environmentTest
 }
 
 configurations {
 	e2eTestImplementation.extendsFrom testImplementation
 	e2eTestRuntimeOnly.extendsFrom testRuntimeOnly
+	environmentTestImplementation.extendsFrom testImplementation
+	environmentTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+// Not part of "test" or "build": needs a running environment.
+// TARGET_ENVIRONMENT=staging|prod FRONTEND_URL=… CONSOLE_URL=… ./gradlew environmentTest
+tasks.register('environmentTest', Test) {
+	description = 'Checks a deployed environment against the environment matrix (read-only).'
+	group = 'verification'
+	testClassesDirs = sourceSets.environmentTest.output.classesDirs
+	classpath = sourceSets.environmentTest.runtimeClasspath
+	useJUnitPlatform()
+	outputs.upToDateWhen { false } // the environment can change without any code change
 }
 
 tasks.register('e2eTest', Test) {

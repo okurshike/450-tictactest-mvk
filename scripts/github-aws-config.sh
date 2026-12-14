@@ -16,7 +16,7 @@ gh variable set AWS_REGION --body "$(aws configure get region || echo us-east-1)
 for env in "$@"; do
   case "$env" in staging|prod) ;; *) echo "unknown environment: $env" >&2; exit 1 ;; esac
   gh api --silent --method PUT "repos/{owner}/{repo}/environments/$env"
-  for output in instance_id frontend_bucket version_url frontend_url; do
+  for output in instance_id frontend_bucket version_url frontend_url console_url; do
     name=$(echo "$output" | tr 'a-z' 'A-Z')
     gh variable set "$name" --env "$env" --body "$(tofu -chdir="infra/envs/$env" output -raw "$output")"
   done
