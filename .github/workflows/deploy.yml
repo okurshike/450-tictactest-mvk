@@ -175,11 +175,19 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Maven Central answers shared runner IPs sometimes with 429 Too Many Requests.
+      # Download and compile first, with retries, so a rate limit does not look like a failed check.
+      - name: Compile environment checks
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do ./gradlew environmentTestClasses -q && exit 0; echo "retry in $((i * 30)) s"; sleep $((i * 30)); done
+          exit 1
+
       # TC-13 (Auftrag 450-2): environment matrix checks, read-only
       - name: Environment checks
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
-        run: chmod +x gradlew && ./gradlew environmentTest
+        run: ./gradlew environmentTest
 
       - name: Upload environment check report
         if: always()
