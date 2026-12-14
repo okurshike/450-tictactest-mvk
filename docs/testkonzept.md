@@ -1,6 +1,6 @@
 # Testkonzept TicTacTest
 
-**Version 2.0**, 2026-12-10
+**Version 2.1**, 2026-12-13
 
 ## Änderungshistorie
 
@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 1.0 | Modul 450, Auftrag Testkonzept | Erste Fassung ([Testkonzept.pdf](Testkonzept.pdf)): Testziele, Strategie, Struktur, Unit-Testfälle |
 | 2.0 | 2026-12-10 | Auftrag 450-1: nach Markdown übertragen, IDs TZ-xx/TC-xx eingeführt, Testziele TZ-06 bis TZ-12 und neue Testfälle ergänzt, neue Kapitel 8–12: Tests pro Umgebung, Quality Gates, Fehlerklassen, Freigabe nach prod, Rollback, Kapazität |
+| 2.1 | 2026-12-13 | Auftrag 450-2: Testziele TZ-U01–TZ-U06, Umgebungsprüfungen (8.2), Abnahme-Testsuite (10.3), Reflexion (13) |
 
 Umgebungen, Promotion-Ablauf, Branching und Hotfix-Weg stehen in [environments.md](environments.md) und werden hier
 nicht wiederholt. Die Entscheidungspunkte E1–E4 aus [environments.md, Kapitel 4.1](environments.md#41-promotion-ablauf)
@@ -29,6 +30,18 @@ sind hier die Gates **G1–G4**.
 | TZ-10 | Sicherheit | Die Web-Konsole startet nur das Jar, keine Shell; keine Zugangsdaten in Repository, Logs oder öffentlichem Bucket. *(neu)* |
 | TZ-11 | Bedienbarkeit und Akzeptanz | Neue Funktionen sind das, was gewünscht war, und werden im Browser verstanden. *(neu, Validierung)* |
 | TZ-12 | Kapazität | prod verträgt die geforderte Zahl gleichzeitiger Partien (Kapitel 12). *(neu)* |
+
+Testziele der Umgebungsprüfungen (TC-13, Kapitel 8.2), je eine Anforderung aus der
+[Umgebungsmatrix](environments.md#2-umgebungsmatrix). Sie verfeinern TZ-09 und TZ-10:
+
+| ID | Testziel | Gilt für |
+| --- | --- | --- |
+| TZ-U01 | Das Frontend verwendet Web-Konsole und Versionsabfrage **derselben** Umgebung (`config.js`). | staging, prod |
+| TZ-U02 | `config.js` nennt die richtige Umgebung. | staging, prod |
+| TZ-U03 | staging zeigt den Hinweis „STAGING“. | staging |
+| TZ-U04 | prod zeigt keinen staging-Hinweis. | prod |
+| TZ-U05 | Auf prod ist Port 22 von aussen nicht erreichbar. | prod |
+| TZ-U06 | prod verrät keine internen Informationen: keine Server-Version im Header oder auf Fehlerseiten, keine Stacktraces, `/version` liefert nur die Versionsnummer. | prod |
 
 ## 2. Teststrategie
 
@@ -115,6 +128,53 @@ Alle aus diesem Projekt, siehe [deployment.md](deployment.md):
 5. **Speicher:** Viele gleichzeitige Spiele starten viele JVMs. Ein Speichermangel auf einer `t2.micro` zeigt sich nur
    in der echten Umgebung (Kapitel 12).
 
+### 8.2 Umgebungsprüfungen (TC-13)
+
+JUnit-Tests in `src/environmentTest`, eigener Gradle-Task, **nicht** Teil von `./gradlew test` oder `build`:
+
+```sh
+TARGET_ENVIRONMENT=prod FRONTEND_URL=http://… CONSOLE_URL=http://… ./gradlew environmentTest
+```
+
+- **Zielumgebung als Parameter:** Name und URLs kommen aus Umgebungsvariablen, in der Pipeline aus dem GitHub
+  Environment. Fehlt eine, schlägt der Test fehl.
+- **Nur für eine Umgebung:** TZ-U03 läuft nur auf staging, TZ-U04–TZ-U06 nur auf prod. In der anderen Umgebung werden
+  sie mit `assumeTrue` übersprungen und im Report als *skipped* gezählt, nicht als bestanden.
+- **Nicht invasiv:** nur GET-Anfragen und ein einzelner Verbindungsversuch auf Port 22, kein Login, kein Schreiben.
+- **Timeout:** 5 s pro Verbindung, 30 s pro Test. Eine nicht erreichbare Umgebung lässt den Test scheitern.
+- **Testziel im Report:** jeder Test trägt seine ID im `@DisplayName`, z. B. „TZ-U05: Auf prod ist Port 22 von aussen
+  nicht erreichbar“.
+- **Ergebnis:** Report unter `build/reports/tests/environmentTest`, in der Pipeline als Artefakt (Auftrag 324-3).
+
+**Von aussen nicht prüfbar** und wie man es trotzdem absichert:
+
+| Anforderung aus der Matrix | Warum nicht von aussen | Absicherung |
+| --- | --- | --- |
+| Java 25, ttyd 1.7.7, gleiche Pakete auf staging und prod | Versionen sind nur auf der Instanz sichtbar | beides aus derselben OpenTofu-Vorlage; Prüfung per SSM (`java -version`, `ttyd --version`) |
+| ttyd lauscht nur auf `localhost`, Dienst läuft nicht als root | interne Prozesse und Sockets | systemd-Unit in der Vorlage; per SSM `ss -tlnp`, `ps -o user` |
+| prod nicht löschbar, Bucket versioniert | AWS-Einstellung, keine HTTP-Antwort | `tofu plan` zeigt Abweichungen; `aws ec2 describe-instance-attribute`, `aws s3api get-bucket-versioning` |
+| Deploy nach prod nur nach Freigabe | Regel in GitHub, nicht in der Umgebung | Required Reviewer im Environment `prod`, sichtbar in der Deployment-Historie |
+| Port 22 auf staging nur für eine IP | der Test kennt die erlaubte IP nicht, vom Runner aus ist der Port sowieso zu | Security-Group-Regel in OpenTofu, `tofu plan` |
+
+**Nachweis, dass eine verletzte Anforderung erkannt wird** (2026-12-13, prod): Port 22 in der Security Group von prod
+kurz für die eigene IP geöffnet (`aws ec2 authorize-security-group-ingress`), Tests ausgeführt, Regel sofort wieder
+entfernt (`revoke-security-group-ingress`).
+
+| Zeit | Zustand von prod | TZ-U05 |
+| --- | --- | --- |
+| 20:40:10 | normal (nur Port 80) | bestanden |
+| 20:40:24 | Port 22 für eine IP offen | **fehlgeschlagen**: „Port 22 ist offen“ |
+| 20:40:32 | Regel entfernt | bestanden |
+
+Es schlug genau der richtige Test fehl, die übrigen blieben unverändert.
+
+**Befunde beim ersten Lauf** (2026-12-13, beide Umgebungen mit Release 1.7.0):
+
+| Test | Umgebung | Befund | Klasse (Kapitel 9.1) | Massnahme |
+| --- | --- | --- | --- | --- |
+| TZ-U03 | staging | Frontend 1.7.0 enthält den STAGING-Hinweis noch nicht | gering | ist auf `main`, kommt mit dem nächsten Release |
+| TZ-U06 | prod | Fehlerseiten und Header verraten Versionen: `Server: ttyd/1.7.7-40e79c7 (libwebsockets/4.3.3)`, `nginx/1.30.8` | mittel | nginx: `server_tokens off`, `proxy_hide_header Server`; umgesetzt mit Auftrag 324-3 |
+
 ## 9. Quality Gates
 
 Ein Gate prüft das **Eintrittskriterium** in die nächste Stufe. Das **Austrittskriterium** einer Stufe ist jeweils
@@ -199,14 +259,31 @@ Bis staging wird vor allem **verifiziert** (G1–G3): Ist das Produkt richtig ge
 
 ### 10.3 Abnahmetest TC-14 (Protokoll)
 
-Pflichtschritte, durchgeführt auf staging in Chrome und Firefox, Ergebnis je Schritt bestanden/nicht bestanden:
+**Abnahme-Testsuite**, bei jeder Abnahme auf staging in Chrome und Firefox, Ergebnis je Schritt bestanden/nicht
+bestanden:
 
-1. Footer zeigt Backend X.Y.Z und Frontend X.Y.Z, staging-Banner sichtbar.
-2. Konsole zeigt das Brett, Text ist lesbar.
-3. Eine Partie bis zum Gewinn spielen, Gewinner wird korrekt gemeldet.
-4. Ungültige Eingabe und besetztes Feld werden abgelehnt, Spiel geht weiter.
-5. Reconnect startet ein neues Spiel.
-6. Jede Änderung aus dem CHANGELOG-Abschnitt `[X.Y.Z]` ist sichtbar und entspricht der Anforderung.
+| Schritt | Prüfung | Erwartet | Testziel |
+| --- | --- | --- | --- |
+| 1 | Seite öffnen, Footer und Kopf ansehen | Footer zeigt Backend X.Y.Z und Frontend X.Y.Z, Hinweis „STAGING“ sichtbar | TZ-08, TZ-U03 |
+| 2 | Konsole ansehen | Brett ist sichtbar, Text lesbar (nicht nur beim Markieren) | TZ-11 |
+| 3 | Eine Partie bis zum Ende spielen | Gewinner bzw. Unentschieden wird korrekt gemeldet | TZ-01, TZ-04 |
+| 4 | `abc`, `9` und ein besetztes Feld eingeben | Eingabe wird abgelehnt, Spiel geht weiter | TZ-06 |
+| 5 | Nach Spielende „Reconnect“ | neues Spiel startet | TZ-11 |
+| 6 | Jede Änderung aus `CHANGELOG.md`, Abschnitt `[X.Y.Z]`, ausprobieren | sichtbar und entspricht der Anforderung | TZ-11 |
+| 7 | Regeln auf der Seite mit dem Spiel vergleichen | Feldnummern 0–8 wie im Spiel, X beginnt, Text stimmt mit dem Verhalten überein | TZ-11 |
+| 8 | Seite auf einem echten Handy öffnen und spielen (die Handy-Simulation der DevTools zeigte bei v1.8.0 eine leere Konsole, die es auf dem Gerät nicht gibt) | Regeln und Konsole bleiben lesbar und bedienbar | TZ-11 |
+
+**Warum diese Auswahl:** Schritte 1, 3 und 4 wiederholen bewusst Kern-Testfälle (TC-08, TC-09), aber im Browser
+und über die echte Kette S3 → nginx → ttyd → Jar, die keine automatisierte Prüfung als Ganzes abdeckt. Schritte 2, 5,
+7 und 8 prüfen, was nur ein Mensch beurteilen kann: Darstellung, Lesbarkeit, ob Text und Spiel zusammenpassen. Das
+ist die Lücke, durch die der unsichtbare Konsolentext (Kapitel 8.1) gerutscht ist. Schritt 6 ist die Validierung.
+Nicht in der Suite: Gewinnerkennung in allen Varianten (TC-01, TC-05), Coverage und Mutation; das ist verifiziert
+und ändert sich zwischen CI und staging nicht.
+
+**Testprotokoll:** `docs/abnahme/vX.Y.Z.md` nach der [Vorlage](abnahme/vorlage.md), verlinkt im GitHub-Release.
+Inhalt: Version, Umgebung, Datum, testende Person, Links auf die automatischen Gates (Workflow-Lauf, Testreports),
+pro Schritt erwartetes und tatsächliches Ergebnis, gefundene Fehler mit Klasse, Freigabeentscheid (freigegeben /
+freigegeben mit Auflagen / abgelehnt) mit Begründung.
 
 ### 10.4 Zuordnung der Kriterien von G4
 
@@ -214,8 +291,8 @@ Pflichtschritte, durchgeführt auf staging in Chrome und Firefox, Ergebnis je Sc
 | --- | --- | --- |
 | G4.1 Smoke und Umgebungsprüfung für diese Version | Verifikation | Pipeline |
 | G4.2 Release-Status nicht abgelehnt | Verifikation | Pipeline |
-| G4.3 Abnahmetest, Schritte 1–5 | Verifikation | Testerin |
-| G4.3 Abnahmetest, Schritt 6 (entspricht der Anforderung) | Validierung | Product Owner |
+| G4.3 Abnahmetest, Schritte 1–5 und 7 | Verifikation | Testerin |
+| G4.3 Abnahmetest, Schritte 6 und 8 (entspricht der Anforderung, bedienbar) | Validierung | Product Owner |
 | G4.4 Keine offenen Fehler kritisch/hoch | Verifikation (Fehler gegen Spezifikation) | Testerin, PO bei Ausnahmen |
 | G4.5 Validierungs-Rückmeldungen | Validierung | Product Owner |
 | G4.6 Freigabe | weder noch: Entscheid auf Basis von G4.1–G4.5 | Release-Verantwortliche/r |
@@ -332,3 +409,34 @@ fordert die Matrix gleiche Instanzgrösse für staging und prod.
 - **Wünschenswert:** eine verständliche Meldung im Frontend („Alle Plätze belegt, bitte in einer Minute erneut
   versuchen“), laufende Partien bleiben unberührt, und die Auslastung wird überwacht. Bei regelmässiger Überlast:
   grössere Instanz oder mehrere Instanzen hinter einem Load Balancer.
+
+## 13. Reflexion Umgebungsprüfungen und Abnahme (Auftrag 450-2)
+
+### 13.1 Wer sollte die Abnahme durchführen?
+
+Nicht die Person, die den Release gebaut hat. Wer entwickelt, testet mit denselben Annahmen, mit denen der Code
+geschrieben wurde, und übersieht deshalb genau die Fehler, die der Code hat. Geeignet ist die Testerin aus dem Team
+(Schritte 1–5 und 7, Verifikation) und der Product Owner (Schritte 6 und 8, Validierung), weil er weiss, was die
+Änderung bewirken soll. Bei mir als Einzelperson ist das nicht möglich, die Ausgleichsmassnahmen stehen in 10.8.
+
+### 13.2 Risiken von Tests auf prod und wo die Grenze liegt
+
+- **Risiken:** Tests belegen Plätze echter Spielender (`--max-clients 10`), können Fehler auslösen, die echte Partien
+  abbrechen, und erzeugen Einträge in Logs und Statistik, die man nicht von echten Zugriffen unterscheiden kann.
+  Ein falsch gebauter Test kann etwas verändern (z. B. Dateien im Bucket überschreiben).
+- **Grenze:** Auf prod nur lesen. Erlaubt sind GET-Anfragen, ein einzelner Verbindungsversuch auf einen Port und eine
+  kurze Partie nach einem Deployment oder Rollback (TC-12, TC-13, TC-14 Schritte 1–3). Nicht erlaubt sind Last- und
+  Überlasttests (TC-15), Schreibzugriffe und Tests, die Konfiguration ändern.
+- **Ausnahme Nachweis Port 22 (8.2):** Dafür habe ich die Security Group von prod kurz geändert. Das war eine bewusste,
+  einmalige Ausnahme: nur für meine eigene IP, weniger als eine Minute offen, danach geprüft, dass nur Port 80 übrig
+  ist. In einem echten Betrieb würde man das auf staging oder einer Kopie von prod machen.
+
+### 13.3 Aufwand
+
+<!-- nach den Abnahmen ausfüllen: Dauer pro Abnahme, Vergleich mit den automatischen Tests -->
+
+| Tätigkeit | Dauer |
+| --- | --- |
+| Umgebungsprüfungen automatisch (`./gradlew environmentTest`) | < 1 min pro Umgebung |
+| Abnahme v1.7.0 (manuell, TC-14) | ca. 10 min |
+| Abnahme v1.8.0, abgelehnt (manuell, TC-14, inkl. echtes Handy) | ca. 20 min |

@@ -5,6 +5,9 @@ Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Fixed
+- Frontend: Regeln nennen wieder die Felder 0–8 wie im Spiel (Fehler aus der Abnahme v1.8.0), abgesichert durch `RulesTextTest`.
+
 ## [1.8.0] - 2026-12-13
 
 ### Changed
