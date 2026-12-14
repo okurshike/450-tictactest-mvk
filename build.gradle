@@ -8,6 +8,8 @@ plugins {
 version = '1.8.1'
 
 repositories {
+	// Google mirror of Maven Central first: Maven Central answers GitHub runners often with 429 Too Many Requests
+	maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
 	mavenCentral()
 }
 

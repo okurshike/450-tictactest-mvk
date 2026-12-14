@@ -443,6 +443,6 @@ keinen abgelehnten Release zu. Danach den Release, von dem zurückgesetzt wurde,
 | --- | --- | --- | --- |
 | 1 Normale Promotion | | | |
 | 2 Abgelehnter Release und Überspringen | | | |
-| 3 Fehlgeschlagenes Gate | | | |
+| 3 Fehlgeschlagenes Gate | `CONSOLE_URL` von staging absichtlich auf `http://44.216.54.193/kaputt` gesetzt, Deploy staging 1.8.1: [Lauf](https://github.com/okurshike/450-tictactest-mvk/actions/runs/49403729194) rot, „Smoke test: web console … answers 404“. Promotion 1.8.1 nach prod: [Lauf](https://github.com/okurshike/450-tictactest-mvk/actions/runs/49403982996), `gate` rot „last deployment to staging is 'failure'“, `deploy` übersprungen, keine Freigabe angefragt. Danach URL korrigiert, staging neu deployt | 1.8.1 → 1.8.1 (rot, dann wieder grün) | 1.7.0 → 1.7.0 |
 | 4 Hotfix | | | |
 | 5 Rollback | | | |
