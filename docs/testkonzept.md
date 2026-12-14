@@ -173,58 +173,58 @@ Es schlug genau der richtige Test fehl, die übrigen blieben unverändert.
 | Test | Umgebung | Befund | Klasse (Kapitel 9.1) | Massnahme |
 | --- | --- | --- | --- | --- |
 | TZ-U03 | staging | Frontend 1.7.0 enthält den STAGING-Hinweis noch nicht | gering | ist auf `main`, kommt mit dem nächsten Release |
-| TZ-U06 | prod | Fehlerseiten und Header verraten Versionen: `Server: ttyd/1.7.7-40e79c7 (libwebsockets/4.3.3)`, `nginx/1.30.8` | mittel | nginx: `server_tokens off`, `proxy_hide_header Server`; umgesetzt mit Auftrag 324-3 |
+| TZ-U06 | prod | Fehlerseiten und Header verraten Versionen: `Server: ttyd/1.7.7-40e79c7 (libwebsockets/4.3.3)`, `nginx/1.30.8` | mittel | **behoben 2026-12-14** (324-3): `server_tokens off`, `Upgrade` nur noch für `/ws`. Ursache: nginx leitete jeden `Upgrade`-Header weiter, eine Anfrage mit `Upgrade: h2c` (wie sie der Java-HttpClient sendet) ging direkt an ttyd. Vorlage `user_data.sh.tftpl` angepasst, laufende Instanzen per SSM; Test danach grün |
 
 ## 9. Quality Gates
 
 Ein Gate prüft das **Eintrittskriterium** in die nächste Stufe. Das **Austrittskriterium** einer Stufe ist jeweils
 das Eintrittskriterium des nächsten Gates plus die Austrittszeile in den Tabellen.
 
-Spalte *Umsetzung in der Pipeline*: wird in Auftrag 324-3 gefüllt.
+Spalte *Umsetzung in der Pipeline* (Auftrag 324-3): **technisch** = die Pipeline oder eine Einstellung erzwingt es, **organisatorisch** = nur durch Regeln und Personen.
 
 ### G1 – Commit → `main` (E1)
 
 | # | Kriterium (überprüfbar) | TZ | Prüft | Auto/Mensch | Dokumentiert in | Wenn nicht erfüllt | Umsetzung in der Pipeline |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G1.1 | `./gradlew build` grün: alle Unit- und E2E-Tests bestanden | TZ-01–TZ-06 | Pipeline (`ci.yml`) | auto | Check im PR, Test-Report als Artifact | Merge blockiert (Branch-Schutz) | |
-| G1.2 | Branch Coverage ≥ 90 % | TZ-07 | Pipeline (JaCoCo-Gate im Build) | auto | JaCoCo-Report, PR-Check | Merge blockiert | |
-| G1.3 | Branch Coverage des PR ≥ Branch Coverage von `main` | TZ-07 | Pipeline (`coverage-gate.yml`) | auto | Kommentar im PR | Merge blockiert; Ausnahme nur bei reinem Löschen von Code, bewilligt vom Reviewer im PR | |
-| G1.4 | Mutation Score ≥ 80 % | TZ-07 | Pipeline (PIT, `mutationThreshold = 80`) | auto | PIT-Report als Artifact | Merge blockiert | |
-| G1.5 | Mindestens 1 Review-Approval durch eine andere Person | TZ-01–TZ-10 | Reviewer | Mensch: Verständlichkeit, Design und ob der Test das Richtige prüft, kann kein Werkzeug beurteilen | PR-Review | Merge blockiert | |
-| G1.6 | Keine Zugangsdaten im Diff | TZ-10 | GitHub Secret Scanning / Push Protection | auto | Security-Tab | Push abgelehnt, Secret rotieren | |
+| G1.1 | `./gradlew build` grün: alle Unit- und E2E-Tests bestanden | TZ-01–TZ-06 | Pipeline (`ci.yml`) | auto | Check im PR, Test-Report als Artifact | Merge blockiert (Branch-Schutz) | technisch: `ci.yml` (Job `build`), Required Check im Ruleset von `main` |
+| G1.2 | Branch Coverage ≥ 90 % | TZ-07 | Pipeline (JaCoCo-Gate im Build) | auto | JaCoCo-Report, PR-Check | Merge blockiert | technisch: JaCoCo-Regel in `build.gradle`, läuft in `build` |
+| G1.3 | Branch Coverage des PR ≥ Branch Coverage von `main` | TZ-07 | Pipeline (`coverage-gate.yml`) | auto | Kommentar im PR | Merge blockiert; Ausnahme nur bei reinem Löschen von Code, bewilligt vom Reviewer im PR | technisch: `coverage-gate.yml` |
+| G1.4 | Mutation Score ≥ 80 % | TZ-07 | Pipeline (PIT, `mutationThreshold = 80`) | auto | PIT-Report als Artifact | Merge blockiert | technisch: PIT in `build.gradle` (`mutationThreshold`) |
+| G1.5 | Mindestens 1 Review-Approval durch eine andere Person | TZ-01–TZ-10 | Reviewer | Mensch: Verständlichkeit, Design und ob der Test das Richtige prüft, kann kein Werkzeug beurteilen | PR-Review | Merge blockiert | organisatorisch (Einzelperson: Required Approvals = 0, Kapitel 10.8) |
+| G1.6 | Keine Zugangsdaten im Diff | TZ-10 | GitHub Secret Scanning / Push Protection | auto | Security-Tab | Push abgelehnt, Secret rotieren | technisch: GitHub Push Protection |
 
 ### G2 – `main` → Release-Tag (E2)
 
 | # | Kriterium | TZ | Prüft | Auto/Mensch | Dokumentiert in | Wenn nicht erfüllt | Umsetzung in der Pipeline |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G2.1 | Tag `vX.Y.Z` liegt auf `main` (Ausnahme Hotfix: auf `hotfix/X.Y.Z`, siehe [environments.md](environments.md#42-branching-und-tagging)) | TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab | |
-| G2.2 | `version` in `build.gradle` = Tag ohne `v` | TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab | |
-| G2.3 | `CHANGELOG.md` hat den Abschnitt `[X.Y.Z]` | TZ-11 | Release-Workflow | auto | Workflow-Log | Release bricht ab | |
-| G2.4 | G1.1–G1.4 auf genau diesem Commit grün | TZ-01–TZ-07 | Release-Workflow (Build + Tests) | auto | Workflow-Log | Release bricht ab | |
-| G2.5 | Release-Jar spielt ein ganzes Spiel (TC-11) | TZ-04, TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab, kein GitHub-Release | |
-| G2.6 | Release enthält Jar, `.sha256` und Frontend-ZIP; wird als **Pre-release** erstellt | TZ-08 | Release-Workflow | auto | GitHub-Release | Release unvollständig → kein Deployment | |
+| G2.1 | Tag `vX.Y.Z` liegt auf `main` (Ausnahme Hotfix: auf `hotfix/X.Y.Z`, siehe [environments.md](environments.md#42-branching-und-tagging)) | TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab | technisch: `docker-publish.yml`, Job `build`, Schritt *Check release conditions* (`main` oder `hotfix/X.Y.Z`) |
+| G2.2 | `version` in `build.gradle` = Tag ohne `v` | TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab | technisch: `docker-publish.yml`, *Check release conditions* |
+| G2.3 | `CHANGELOG.md` hat den Abschnitt `[X.Y.Z]` | TZ-11 | Release-Workflow | auto | Workflow-Log | Release bricht ab | technisch: `docker-publish.yml`, *Check release conditions* |
+| G2.4 | G1.1–G1.4 auf genau diesem Commit grün | TZ-01–TZ-07 | Release-Workflow (Build + Tests) | auto | Workflow-Log | Release bricht ab | technisch: `docker-publish.yml`, `./gradlew build` im Dev-Container-Image |
+| G2.5 | Release-Jar spielt ein ganzes Spiel (TC-11) | TZ-04, TZ-08 | Release-Workflow | auto | Workflow-Log | Release bricht ab, kein GitHub-Release | technisch: `docker-publish.yml`, *Smoke test jar* |
+| G2.6 | Release enthält Jar, `.sha256` und Frontend-ZIP; wird als **Pre-release** erstellt | TZ-08 | Release-Workflow | auto | GitHub-Release | Release unvollständig → kein Deployment | technisch: `docker-publish.yml`, `gh release create --prerelease` mit allen Assets |
 
 ### G3 – Release → staging (E3)
 
 | # | Kriterium | TZ | Prüft | Auto/Mensch | Dokumentiert in | Wenn nicht erfüllt | Umsetzung in der Pipeline |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G3.1 | G2 vollständig erfüllt (Release mit allen Assets vorhanden) | TZ-08 | Deploy-Workflow | auto | Workflow-Log | kein Deployment | |
-| G3.2 | AWS-Zugangsdaten für staging gültig | – | Deploy-Workflow (`sts get-caller-identity`) | auto | Workflow-Log | Workflow rot, nach Erneuerung von Hand nachdeployen | |
-| G3.3 | Smoke-Test TC-12 grün (alle Prüfungen aus Kapitel 4) | TZ-08 | Deploy-Workflow | auto | Workflow-Log | Deployment gilt als fehlgeschlagen; staging zurück auf letzte funktionierende Version; Fehler klassifizieren | |
-| G3.4 | Umgebungsprüfungen TC-13 grün | TZ-09, TZ-10 | Pipeline (JUnit, Auftrag 450-2) | auto | Test-Report als Artifact | Abnahme beginnt nicht | |
-| **Austritt staging** | Abnahmeprotokoll TC-14 vollständig ausgefüllt (Kapitel 10.3) | TZ-11 | Tester / Product Owner | Mensch | `docs/abnahme/vX.Y.Z.md`, verlinkt im GitHub-Release | Release bleibt Pre-release | |
+| G3.1 | G2 vollständig erfüllt (Release mit allen Assets vorhanden) | TZ-08 | Deploy-Workflow | auto | Workflow-Log | kein Deployment | technisch: `deploy.yml`, Job `gate`, Schritt *G3.1 Release complete* |
+| G3.2 | AWS-Zugangsdaten für staging gültig | – | Deploy-Workflow (`sts get-caller-identity`) | auto | Workflow-Log | Workflow rot, nach Erneuerung von Hand nachdeployen | technisch: `deploy.yml`, Job `deploy`, *Check AWS credentials* |
+| G3.3 | Smoke-Test TC-12 grün (alle Prüfungen aus Kapitel 4) | TZ-08 | Deploy-Workflow | auto | Workflow-Log | Deployment gilt als fehlgeschlagen; staging zurück auf letzte funktionierende Version; Fehler klassifizieren | technisch: `deploy.yml`, Job `deploy`, *Smoke test*; Rücksetzen auf die letzte Version von Hand (Deploy mit alter Version) |
+| G3.4 | Umgebungsprüfungen TC-13 grün | TZ-09, TZ-10 | Pipeline (JUnit, Auftrag 450-2) | auto | Test-Report als Artifact | Abnahme beginnt nicht | technisch: `deploy.yml`, *Environment checks* (`./gradlew environmentTest`), Report als Artefakt |
+| **Austritt staging** | Abnahmeprotokoll TC-14 vollständig ausgefüllt (Kapitel 10.3) | TZ-11 | Tester / Product Owner | Mensch | `docs/abnahme/vX.Y.Z.md`, verlinkt im GitHub-Release | Release bleibt Pre-release | organisatorisch: Protokoll von Hand; Annahme = Release von Hand von Pre-release auf Release setzen (`gh release edit --prerelease=false`), erst dann lässt G4.2 die Promotion zu |
 
 ### G4 – staging → prod (E4)
 
 | # | Kriterium | TZ | Prüft | Auto/Mensch | Dokumentiert in | Wenn nicht erfüllt | Umsetzung in der Pipeline |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G4.1 | G3.3 und G3.4 für **genau diese Version** grün, und staging läuft noch mit dieser Version | TZ-08, TZ-09 | Pipeline vor jedem prod-Deployment (vergleicht `/version` von staging mit der Eingabe) | auto | Workflow-Log | Promotion abgelehnt | |
-| G4.2 | Release ist nicht abgelehnt (kein „ABGELEHNT“ im Titel) und als angenommen markiert (kein Pre-release mehr) | TZ-08 | Pipeline vor jedem prod-Deployment | auto | GitHub-Release | Promotion abgelehnt | |
-| G4.3 | Abnahmetest TC-14: alle Pflichtschritte bestanden, Entscheid „freigegeben“ oder „freigegeben mit Auflagen“ | TZ-08, TZ-11 | Tester | Mensch: Bedienung im Browser, Darstellung, Verständlichkeit | `docs/abnahme/vX.Y.Z.md` | keine Freigabe | |
-| G4.4 | Keine offenen Fehler der Klasse **kritisch** oder **hoch** für diese Version; **mittel** nur mit Ausnahme durch den Product Owner | TZ-01–TZ-11 | Tester, Product Owner | Mensch: Klassifizieren und Abwägen ist eine Einschätzung | GitHub Issues mit Label `severity:*` und Milestone vX.Y.Z | keine Freigabe | |
-| G4.5 | Validierungs-Rückmeldungen ausgewertet (PO-Abnahme, Beta-Feedback), keine offene Ablehnung | TZ-11 | Product Owner | Mensch: Validierung ist eine Einschätzung (Kapitel 10.1) | Abschnitt Validierung im Abnahmeprotokoll | keine Freigabe, Entscheid nach Kapitel 10.6 | |
-| G4.6 | Freigabe durch eine berechtigte Person, die den Release weder erstellt noch abgenommen hat (Vier-Augen-Prinzip), höchstens 7 Tage alt | – | Required Reviewer im GitHub-Environment `prod` | Mensch: jemand muss die Verantwortung für den Entscheid übernehmen und die Ergebnisse von G4.1–G4.5 abwägen | Deployment-Historie des Environments | Promotion wartet oder läuft ab | |
-| **Austritt prod** | Smoke-Test TC-12 und Umgebungsprüfungen TC-13 auf prod grün | TZ-08, TZ-09 | Pipeline nach dem prod-Deployment | auto | Workflow-Log | sofortiger Rollback (Kapitel 11) | |
+| G4.1 | G3.3 und G3.4 für **genau diese Version** grün, und staging läuft noch mit dieser Version | TZ-08, TZ-09 | Pipeline vor jedem prod-Deployment (vergleicht `/version` von staging mit der Eingabe) | auto | Workflow-Log | Promotion abgelehnt | technisch: `scripts/prod-gate.sh` im Job `gate`: staging meldet genau diese Version und das letzte staging-Deployment ist `success` |
+| G4.2 | Release ist nicht abgelehnt (kein „ABGELEHNT“ im Titel) und als angenommen markiert (kein Pre-release mehr) | TZ-08 | Pipeline vor jedem prod-Deployment | auto | GitHub-Release | Promotion abgelehnt | technisch: `scripts/prod-gate.sh`: bricht ab bei Pre-release oder „ABGELEHNT“, auch bei Rollback und manuellem Deploy |
+| G4.3 | Abnahmetest TC-14: alle Pflichtschritte bestanden, Entscheid „freigegeben“ oder „freigegeben mit Auflagen“ | TZ-08, TZ-11 | Tester | Mensch: Bedienung im Browser, Darstellung, Verständlichkeit | `docs/abnahme/vX.Y.Z.md` | keine Freigabe | teilweise: `prod-gate.sh` verlangt `docs/abnahme/vX.Y.Z.md` auf `main` und verlinkt es in der Zusammenfassung; Inhalt und Entscheid organisatorisch |
+| G4.4 | Keine offenen Fehler der Klasse **kritisch** oder **hoch** für diese Version; **mittel** nur mit Ausnahme durch den Product Owner | TZ-01–TZ-11 | Tester, Product Owner | Mensch: Klassifizieren und Abwägen ist eine Einschätzung | GitHub Issues mit Label `severity:*` und Milestone vX.Y.Z | keine Freigabe | organisatorisch (Labels `severity:*`) |
+| G4.5 | Validierungs-Rückmeldungen ausgewertet (PO-Abnahme, Beta-Feedback), keine offene Ablehnung | TZ-11 | Product Owner | Mensch: Validierung ist eine Einschätzung (Kapitel 10.1) | Abschnitt Validierung im Abnahmeprotokoll | keine Freigabe, Entscheid nach Kapitel 10.6 | organisatorisch |
+| G4.6 | Freigabe durch eine berechtigte Person, die den Release weder erstellt noch abgenommen hat (Vier-Augen-Prinzip), höchstens 7 Tage alt | – | Required Reviewer im GitHub-Environment `prod` | Mensch: jemand muss die Verantwortung für den Entscheid übernehmen und die Ergebnisse von G4.1–G4.5 abwägen | Deployment-Historie des Environments | Promotion wartet oder läuft ab | technisch: Environment `prod` mit Required Reviewer, Deployments nur aus `main`; Vier-Augen-Prinzip und 7 Tage organisatorisch |
+| **Austritt prod** | Smoke-Test TC-12 und Umgebungsprüfungen TC-13 auf prod grün | TZ-08, TZ-09 | Pipeline nach dem prod-Deployment | auto | Workflow-Log | sofortiger Rollback (Kapitel 11) | technisch: dieselben Schritte *Smoke test* und *Environment checks* im Job `deploy` mit Environment `prod`; Rollback von Hand (Kapitel 11) |
 
 ### 9.1 Fehlerklassifikation
 

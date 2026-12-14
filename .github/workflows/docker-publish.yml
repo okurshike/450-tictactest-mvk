@@ -32,6 +32,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.version.outputs.version }}
+      on_main: ${{ steps.version.outputs.on_main }}
 
     steps:
       - name: Checkout
@@ -51,8 +52,11 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match version '$version' in build.gradle"
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tagged commit is not on main"
+          # G2.1: on main, or a hotfix tag on hotfix/X.Y.Z (branched from the prod tag)
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "on_main=true" >> "$GITHUB_OUTPUT"
+          elif ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/hotfix/$version" 2>/dev/null; then
+            echo "::error::Tagged commit is neither on main nor on hotfix/$version"
             exit 1
           fi
           if ! grep -q "^## \[$version\]" CHANGELOG.md; then
@@ -146,42 +150,32 @@ jobs:
             echo
             echo "**Starten** (Java 21): \`java -jar tictactoe-$VERSION.jar\`"
           } > notes.md
+          # G2.6: pre-release until accepted on staging (Testkonzept 10.3); never "Latest" before that
           gh release create "$GITHUB_REF_NAME" "dist/tictactoe-$VERSION.jar" "dist/tictactoe-$VERSION.jar.sha256" \
             "dist/tictactest-frontend-$VERSION.zip" \
-            --title "TicTacToe $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+            --title "TicTacToe $GITHUB_REF_NAME" --notes-file notes.md --verify-tag --prerelease
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
-  # Which parts changed since the previous release tag? Only those get deployed.
-  changes:
-    needs: [build, release]
-    runs-on: ubuntu-latest
-    outputs:
-      backend: ${{ steps.diff.outputs.backend }}
-      frontend: ${{ steps.diff.outputs.frontend }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # all tags, to find the previous release
-      - id: diff
-        run: sh scripts/changed-parts.sh "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
-
   # Called here and not via "on: release": a release created with GITHUB_TOKEN
-  # does not start other workflows.
+  # does not start other workflows. deploy.yml itself finds out which parts changed
+  # compared with the version running on staging.
   deploy:
-    needs: [build, changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    needs: [build, release]
+    permissions:
+      contents: read
+      deployments: read
     uses: ./.github/workflows/deploy.yml
     with:
       version: ${{ needs.build.outputs.version }}
-      backend: ${{ needs.changes.outputs.backend == 'true' }}
-      frontend: ${{ needs.changes.outputs.frontend == 'true' }}
-      environment: staging   # prod only by hand (promotion: Auftrag 324-3)
+      environment: staging   # prod only through promotion (deploy.yml by hand, with approval)
     secrets: inherit
 
   # Bump PR: the new image is only used after this PR is reviewed and merged
   # (with green CI on the new image). That merge is the release of the image.
+  # Not for hotfix tags: main must not switch back to the image of an older version.
   bump-devcontainer:
-    needs: release
+    needs: [build, release]
+    if: needs.build.outputs.on_main == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main

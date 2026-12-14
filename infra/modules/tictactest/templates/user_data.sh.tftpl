@@ -55,6 +55,9 @@ EOF
 cat > /etc/nginx/conf.d/tictactest.conf <<'EOF'
 server {
     listen 80;
+    # TZ-U06: no versions of nginx or ttyd in headers and error pages
+    server_tokens off;
+    proxy_hide_header Server;
 
     location = /version {
         alias /opt/tictactest/version.txt;
@@ -63,13 +66,21 @@ server {
         add_header Access-Control-Allow-Origin "${frontend_origin}" always;
     }
 
-    location / {
+    # Only the console WebSocket may upgrade the connection. Forwarding every Upgrade header
+    # (e.g. h2c) would tunnel requests straight to ttyd, past these rules (TZ-U06).
+    location = /ws {
         proxy_pass http://127.0.0.1:7681;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_read_timeout 1h;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:7681;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
     }
 }
 EOF
